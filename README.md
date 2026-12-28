@@ -1,6 +1,8 @@
 # Quorum
 
-A small clinical data platform. It reads four Synthea-style CSV files, cleans them, removes names and ID numbers, and answers questions with counts only. Counts under 10 are refused. So are counts that would reveal a small group by complement, or by differing from a count already released in the same session.
+A small clinical data platform. It reads four Synthea-style CSV files, cleans them, removes names and ID numbers, and answers questions with counts only. Counts under 10 are refused, zero included. So are counts that would reveal a small group by complement, or by differing from a count already released in the same session.
+
+[Watch the demo](demo/Quorum-Demo.mp4) (1 min 41 s, captions, no sound).
 
 ## Run
 
@@ -16,12 +18,13 @@ npm run dev
 
 Then open http://127.0.0.1:8080
 
-The pipeline command runs on any folder with the same four files. On the official data it takes about 30 seconds. It prints the answer and why each row was removed, and the app then shows that data.
+The pipeline command runs on any folder with the same four files. On the official data it takes about 30 seconds and up to 4 GB of memory. It prints the answer and why each row was removed, and the app then shows that data.
 
 It writes:
 
 - `reports/summary.json`: the released totals.
 - `reports/rejections.jsonl`: every removed row, with its file, line and reason. No names and no ID numbers.
+- `reports/withheld.jsonl`: every written result (such as HIV status) left out of the clean dataset, in the same format.
 - `reports/cohort/`: the clean dataset. Each person has a stable made-up ID, and all of their dates are moved by the same number of days.
 - `src/data/matrix.json`: what the Query screen counts from. It has one row per person, with no ID, name or date. Git ignores it, so patient-level data stays on your computer.
 - `src/data/studio-report.json`: the released totals that the other screens show.
@@ -42,4 +45,4 @@ How many patients aged 18 or over when they started metformin, with type 2 diabe
 
 Type 2 diabetes is SNOMED `44054006` (the word Diabetes only if the code is blank). Metformin is the earliest start of any metformin row. HbA1c is LOINC `4548-4`, in percent, on a later calendar day. Dates are taken as written, not shifted into UTC.
 
-Data: Synthea sample and the [Coherent Data Set](https://registry.opendata.aws/synthea-coherent-data/), MITRE, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Synthetic patients only.
+Data: the [Coherent Data Set](https://registry.opendata.aws/synthea-coherent-data/), MITRE, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Synthetic patients only.

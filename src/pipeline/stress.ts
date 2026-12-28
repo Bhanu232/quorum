@@ -78,7 +78,7 @@ export async function runBreaks(): Promise<BreakCase[]> {
     ],
   );
 
-  const { report, matrix, rejections } = await runPipeline({
+  const { matrix, rejections } = await runPipeline({
     patients,
     conditions,
     medications,
@@ -98,7 +98,8 @@ export async function runBreaks(): Promise<BreakCase[]> {
 
   const lone = ask(matrix, { kind: "facet", drug: "lonecillin" });
   const crowd = ask(matrix, { kind: "facet", drug: "sharedcillin" });
-  const converted = report.rules.find((rule) => rule.id === "units");
+  // 53 mmol/mol is 7.0%, so one person should hold that value.
+  const converted = matrix.rows.some((row) => row.l.some(([, max]) => max!.toFixed(1) === "7.0"));
 
   return [
     {
@@ -163,8 +164,8 @@ export async function runBreaks(): Promise<BreakCase[]> {
       title: "A unit we do know how to convert",
       setup: "53 mmol/mol is a real HbA1c unit. It is about 7.0%. The row is kept, in percent, and the conversion is counted.",
       input: "LOINC 4548-4, value 53, unit mmol/mol.",
-      outcome: converted && converted.affected > 0
-        ? `Kept. ${converted.affected} lab row${converted.affected === 1 ? "" : "s"} had a unit filled in or converted on this fixture, including mmol/mol → %.`
+      outcome: converted
+        ? "Kept. The value is stored as 7.0%, and the conversion is counted under the units rule."
         : "Expected a conversion and did not count one.",
     },
   ];

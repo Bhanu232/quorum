@@ -15,7 +15,6 @@ export type CohortQuery = FacetQuery | ResearchQuery;
 
 export type QueryDecision =
   | { status: "released"; count: number; population: number }
-  | { status: "empty"; population: number }
   | { status: "suppressed"; population: number; reason: SuppressReason };
 
 export type SuppressReason =
@@ -112,7 +111,6 @@ export function decide(
     return { decision: { status: "suppressed", population, reason: "no_such_measure" } };
   }
   const count = members.length;
-  if (count === 0) return { decision: { status: "empty", population } };
 
   const k = matrix.k || K_ANONYMITY;
   if (count < k) return { decision: { status: "suppressed", population, reason: "below_threshold" } };

@@ -18,7 +18,7 @@ const QueryInput = z.object({
 });
 
 export type AskResult = {
-  status: "released" | "empty" | "suppressed" | "error";
+  status: "released" | "suppressed" | "error";
   count: number | null;
   population: number;
   title: string;

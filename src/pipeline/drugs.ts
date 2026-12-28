@@ -29,7 +29,35 @@ const BRAND_TO_GENERIC: Record<string, string> = {
   advil: "ibuprofen",
   ventolin: "albuterol",
   proair: "albuterol",
+  camila: "norethindrone",
+  errin: "norethindrone",
+  jolivette: "norethindrone",
+  kyleena: "levonorgestrel",
+  liletta: "levonorgestrel",
+  mirena: "levonorgestrel",
+  levora: "ethinyl estradiol / levonorgestrel",
+  seasonique: "ethinyl estradiol / levonorgestrel",
+  natazia: "dienogest / estradiol",
+  "norinyl 1+50": "mestranol / norethindrone",
+  nuvaring: "ethinyl estradiol / etonogestrel",
+  "ortho tri cyclen": "ethinyl estradiol / norgestimate",
+  trinessa: "ethinyl estradiol / norgestimate",
+  yaz: "drospirenone / ethinyl estradiol",
+  verzenio: "abemaciclib",
+  "vitamin b": "vitamin b12",
 };
+
+/** In these the salt is the drug. Stripping it would leave "chloride" and merge two different drugs. */
+const SALT_IS_THE_DRUG = [
+  "sodium chloride",
+  "potassium chloride",
+  "calcium chloride",
+  "calcium carbonate",
+  "calcium gluconate",
+  "sodium bicarbonate",
+  "ferrous sulfate",
+  "magnesium sulfate",
+];
 
 const DROP_WORDS = new Set([
   "oral",
@@ -125,11 +153,31 @@ const DROP_WORDS = new Set([
   "sr",
   "cr",
   "dr",
+  "bromide",
+  "hydrocholoride", // spelled this way in the source file
+  "porcine",
+  "macrocrystals",
+  "chewable",
+  "prefilled",
+  "auto",
+  "injector",
+  "drug",
+  "day",
+  "pack",
+  "per",
+  "vaginal",
+  "ring",
+  "intrauterine",
+  "system",
+  "abuse",
+  "deterrent",
 ]);
 
 const METFORMIN_BRAND = /\b(glucophage|fortamet|glumetza|riomet)\b/i;
 
 function cleanPart(part: string): string {
+  const whole = SALT_IS_THE_DRUG.find((name) => part.includes(name));
+  if (whole) return whole;
   const words = part
     .replace(/[^a-z0-9.+]+/g, " ")
     .split(" ")
@@ -157,7 +205,7 @@ export function genericDrugName(description: string, code: string): string {
   );
 
   const parts = text
-    .split(/\s+\/\s+/)
+    .split("/")
     .map(cleanPart)
     .filter(Boolean);
 

@@ -97,5 +97,7 @@ export type PipelineOutput = {
   report: StudioReport;
   matrix: CohortMatrix;
   rejections: Rejection[];
+  /** Written results that were counted but left out of the clean dataset. */
+  withheld: Rejection[];
   cohort: CleanCohort | null;
 };

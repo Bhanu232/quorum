@@ -30,7 +30,7 @@ export type QueryRequest = {
 };
 
 export type QueryResponse = {
-  status: "released" | "empty" | "suppressed" | "error";
+  status: "released" | "suppressed" | "error";
   count: number | null;
   population: number;
   title: string;
@@ -78,16 +78,6 @@ export function answerQuery(input: QueryRequest): QueryResponse {
       population: decision.population,
       title: "Count released",
       detail: "At least 10 patients match, and the people left out are not a small group either.",
-      reason: null,
-    });
-  }
-  if (decision.status === "empty") {
-    return exact({
-      status: "empty",
-      count: 0,
-      population: decision.population,
-      title: "No patients match",
-      detail: "Zero is safe to say. It does not point at a person.",
       reason: null,
     });
   }

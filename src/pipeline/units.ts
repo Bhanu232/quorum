@@ -83,7 +83,11 @@ const LOINC_FAMILY: Record<string, string> = {
   "8302-2": "height",
   "8310-5": "temp",
   "8331-1": "temp",
+  "33914-3": "egfr",
 };
+
+/** This LOINC code is defined per 1.73 m2, so the shorter label means the same measurement. */
+const EGFR_LABELS = ["mL/min", "mL/min/{1.73_m2}"];
 
 export type UnitResult =
   | { ok: true; value: number; unit: string; converted: boolean; assumed: boolean }
@@ -150,6 +154,8 @@ export function canonicalizeLab(input: {
 }
 
 function convert(value: number, from: string, to: string, family: string | undefined): number | null {
+  if (family === "egfr" && EGFR_LABELS.includes(from) && EGFR_LABELS.includes(to)) return value;
+  if (from === "[iU]/L" && to === "U/L") return value;
   if (from === "mmol/mol" && to === "%") return round4(CONVERSIONS["mmol/mol>%"]!(value));
   if (from === "[degF]" && to === "Cel") return round4(CONVERSIONS["[degF]>Cel"]!(value));
   if (from === "mmol/L" && to === "mg/dL" && family === "glucose") return round4(CONVERSIONS["mmol/L>mg/dL:glucose"]!(value));

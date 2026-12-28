@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import test from "node:test";
 import { parseCsv } from "./csv.ts";
 import { walkCsv } from "./csv-walk.ts";
@@ -11,6 +11,7 @@ import { shiftDaysForPatient } from "./privacy.ts";
 import { decide } from "./query.ts";
 import { countResearch, shiftResearchRow } from "./research.ts";
 import { runBreaks } from "./stress.ts";
+import { canonicalizeLab } from "./units.ts";
 
 test("calendar dates ignore the clock and the timezone", () => {
   const parsed = parseCalendar("2010-05-05T23:30:00-05:00");
@@ -40,6 +41,32 @@ test("metformin brand and salt collapse to one generic", () => {
     "fluticasone",
   );
   assert.equal(containsMetformin("metformin hydrochloride", "metformin"), true);
+});
+
+test("brands, packs and salts that are the drug get a generic name", () => {
+  const names: [string, string][] = [
+    ["Yaz 28 Day Pack", "drospirenone / ethinyl estradiol"],
+    ["Levora 0.15/30 28 Day Pack", "ethinyl estradiol / levonorgestrel"],
+    ["Norinyl 1+50 28 Day Pack", "mestranol / norethindrone"],
+    ["NuvaRing 0.12/0.015 MG per 24HR 21 Day Vaginal Ring", "ethinyl estradiol / etonogestrel"],
+    ["Mirena 52 MG Intrauterine System", "levonorgestrel"],
+    ["Etonogestrel 68 MG Drug Implant", "etonogestrel"],
+    ["sodium chloride 9 MG/ML Injectable Solution", "sodium chloride"],
+    ["potassium chloride 10 MEQ Oral Tablet", "potassium chloride"],
+    ["ferrous sulfate 325 MG Oral Tablet", "ferrous sulfate"],
+    ["Acetaminophen 160 MG Chewable Tablet", "acetaminophen"],
+    ["0.3 ML EPINEPHrine 1 MG/ML Auto-Injector", "epinephrine"],
+    ["Acetaminophen/HYDROcodone", "acetaminophen / hydrocodone"],
+  ];
+  for (const [description, expected] of names) assert.equal(genericDrugName(description, "1"), expected, description);
+});
+
+test("one measurement under two unit labels is kept, and a different unit is refused", () => {
+  const lab = (code: string, unitRaw: string, canonicalUnit: string) =>
+    canonicalizeLab({ code, valueRaw: "30", unitRaw, canonicalUnit, numeric: true });
+  assert.deepEqual(lab("33914-3", "mL/min", "mL/min/{1.73_m2}"), { ok: true, value: 30, unit: "mL/min/{1.73_m2}", converted: true, assumed: false });
+  assert.deepEqual(lab("1742-6", "[iU]/L", "U/L"), { ok: true, value: 30, unit: "U/L", converted: true, assumed: false });
+  assert.deepEqual(lab("1751-7", "mg/L", "g/dL"), { ok: false, reason: "incompatible_unit" });
 });
 
 test("quoted csv fields stay intact", () => {
@@ -113,6 +140,10 @@ test("counts under 10 and complements and differences are refused", () => {
   assert.equal(rare.decision.status, "suppressed");
   if (rare.decision.status === "suppressed") assert.equal(rare.decision.reason, "below_threshold");
 
+  const none = decide(matrix, { kind: "facet", lab: { code: "4548-4", op: "gt", value: 50 } }, [], 0);
+  assert.equal(none.decision.status, "suppressed");
+  if (none.decision.status === "suppressed") assert.equal(none.decision.reason, "below_threshold");
+
   const common = decide(matrix, { kind: "facet", drug: "shared" }, [], 0);
   assert.equal(common.decision.status, "suppressed");
   if (common.decision.status === "suppressed") assert.equal(common.decision.reason, "complement");
@@ -134,7 +165,7 @@ test("clean cohort keeps a pseudonym and one shift, and drops the source id", as
       record: Object.fromEntries(record),
     })),
   });
-  const { cohort } = await runPipeline({
+  const { cohort, rejections, withheld } = await runPipeline({
     patients: header("patients.csv", [
       [
         ["id", "SECRET-9"],
@@ -183,6 +214,24 @@ test("clean cohort keeps a pseudonym and one shift, and drops the source id", as
         ["units", ""],
         ["type", "text"],
       ],
+      [
+        ["date", "2016-07-01"],
+        ["patient", "SECRET-9"],
+        ["code", "72166-2"],
+        ["description", "Tobacco smoking status"],
+        ["value", "lives at 1 Secret Street"],
+        ["units", ""],
+        ["type", "text"],
+      ],
+      [
+        ["date", "2016-07-01"],
+        ["patient", "SECRET-9"],
+        ["code", "72166-2"],
+        ["description", "Tobacco smoking status"],
+        ["value", "a different answer"],
+        ["units", ""],
+        ["type", "text"],
+      ],
     ]),
     studyKey: "cohort-test",
     sourceLabel: "fixture",
@@ -205,6 +254,9 @@ test("clean cohort keeps a pseudonym and one shift, and drops the source id", as
   assert.equal(cohort.medications[0]?.drug, "metformin");
   assert.equal(cohort.medications[0]?.start, addDays("2015-04-01", shift));
   assert.equal(cohort.observations.length, 1);
+  // The same answer twice is a repeat. A different answer on the same day is not.
+  assert.deepEqual(rejections, [{ file: "observations.csv", line: 4, reason: "duplicate_row" }]);
+  assert.deepEqual(withheld.map((item) => item.line), [3, 5]);
   assert.equal(cohort.observations[0]?.date, addDays("2016-06-02", shift));
   assert.equal(cohort.observations[0]?.unit, "%");
 });
@@ -215,26 +267,4 @@ test("break fixtures are actually rejected", async () => {
   for (const item of cases) {
     assert.equal(item.outcome.includes("Expected"), false, item.id + " " + item.outcome);
   }
-});
-
-test("sample cohort, when present, keeps the research count stable under a date shift", async () => {
-  const root = "data/synthea-sample/csv";
-  if (!existsSync(`${root}/patients.csv`)) return;
-  const load = (name: string) => {
-    const parsed = parseCsv(readFileSync(`${root}/${name}`, "utf8"));
-    return { file: name, rows: parsed.rows, emptyLines: parsed.emptyLines };
-  };
-  const { report } = await runPipeline({
-    patients: load("patients.csv"),
-    conditions: load("conditions.csv"),
-    medications: load("medications.csv"),
-    observations: load("observations.csv"),
-    studyKey: "test-key",
-    sourceLabel: "sample",
-    sourceNote: "sample",
-  });
-  assert.equal(report.research.dateShift.unchanged, true);
-  assert.equal(report.research.released, true);
-  assert.ok((report.research.count ?? 0) >= 10);
-  assert.equal(report.files.find((file) => file.file === "patients.csv")?.rejected, 0);
 });

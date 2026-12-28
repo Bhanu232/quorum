@@ -46,6 +46,7 @@ const FUNNEL_COPY: { id: string; label: string; detail: string }[] = [
 
 export async function runPipeline(input: PipelineInput): Promise<PipelineOutput> {
   const rejections: Rejection[] = [];
+  const withheld: Rejection[] = [];
   const reject = (file: string, line: number, reason: string) => {
     rejections.push({ file, line, reason });
   };
@@ -59,6 +60,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
   let textRedacted = 0;
   let hba1cWarned = 0;
   let stopsClamped = 0;
+  const removed = (...reasons: string[]) => rejections.filter((item) => reasons.includes(item.reason)).length;
 
   const includeCohort = input.includeCohort === true;
   const clean: CleanCohort = { patients: [], conditions: [], medications: [], observations: [] };
@@ -362,7 +364,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
         reject(input.observations.file, line, "missing_value");
         return;
       }
-      const key = `${patientId}|${code}|${date.iso}|text`;
+      const key = `${patientId}|${code}|${date.iso}|text|${valueRaw.trim().toLowerCase()}`;
       if (obsSeen.has(key)) {
         reject(input.observations.file, line, "duplicate_row");
         return;
@@ -370,6 +372,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
       obsSeen.add(key);
       observationsKept += 1;
       textRedacted += 1;
+      withheld.push({ file: input.observations.file, line, reason: "written_result" });
       return;
     }
 
@@ -612,17 +615,15 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
       },
       {
         id: "timeline",
-        title: "Facts that fall outside a life",
-        detail:
-          "A start, lab, or condition dated before birth, or a start after death, is removed. A medication stop after death is pulled back to the death date rather than dropped, so the exposure itself remains.",
-        affected:
-          rejections.filter((item) => item.reason === "before_birth" || item.reason === "after_death").length + stopsClamped,
+        title: "Dates that cannot be in that order",
+        detail: `${removed("before_birth", "after_death").toLocaleString()} rows start before birth or after death and were removed. ${removed("stop_before_start").toLocaleString()} rows stop before they start and were removed. ${stopsClamped.toLocaleString()} drug stop dates fall after death. Those rows were kept, and the stop was moved back to the death date.`,
+        affected: removed("before_birth", "after_death", "stop_before_start") + stopsClamped,
       },
       {
         id: "text",
         title: "Text results are not copied out",
         detail:
-          "HIV status, housing, smoking, and other written results stay out of the clean store. The row still counts as “a result exists” inside the pipeline, but the words are not written anywhere you can read.",
+          "HIV status, housing, smoking, and other written results stay out of the clean store. The words are not written anywhere you can read. Each one is logged in withheld.jsonl with its file and line.",
         affected: textRedacted,
       },
       {
@@ -681,7 +682,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
       : null,
   };
 
-  return { report, matrix, rejections, cohort: includeCohort ? clean : null };
+  return { report, matrix, rejections, withheld, cohort: includeCohort ? clean : null };
 }
 
 function parseOptionalDate(

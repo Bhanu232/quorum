@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Quorum — design, limits, and AI log</title>
+<style>
+  @page { size: letter; margin: 0.48in 0.52in; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "Liberation Serif", "Nimbus Roman", Georgia, serif;
+    color: #1c1917;
+    font-size: 10.25pt;
+    line-height: 1.32;
+  }
+  h1 { font-family: "Liberation Sans", "Nimbus Sans", Helvetica, sans-serif; font-size: 18pt; margin: 0; letter-spacing: -0.02em; }
+  h2 { font-family: "Liberation Sans", "Nimbus Sans", Helvetica, sans-serif; font-size: 11pt; margin: 0 0 4px; }
+  p { margin: 0 0 6px; }
+  .kicker { font-family: "Liberation Sans", Helvetica, sans-serif; font-size: 8.5pt; letter-spacing: 0.06em; text-transform: uppercase; color: #0f766e; margin: 0 0 2px; }
+  .sub { margin: 2px 0 10px; color: #44403c; }
+  .rule { border: 0; border-top: 1.5px solid #0f766e; margin: 0 0 10px; }
+  .cols { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
+  ul { margin: 0; padding-left: 1.05em; }
+  li { margin: 0 0 4px; }
+  code, .cmd {
+    font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+    font-size: 8.6pt;
+  }
+  .cmd { background: #f5f5f4; padding: 4px 6px; display: block; margin: 4px 0 0; }
+  strong { font-weight: 700; }
+</style>
+</head>
+<body>
+  <p class="kicker">Dumroo Hackathon 2026 · Problem 3 · Healthcare</p>
+  <h1>Quorum</h1>
+  <p class="sub">Design, its limits, what was left out, and the AI log. One page.</p>
+  <hr class="rule" />
+  <div class="cols">
+    <div>
+      <h2>Design</h2>
+      <p>Quorum reads the four clinical CSVs from a folder and answers the assigned question with a count. It does not return a person.</p>
+      <p>Dates stay the calendar day written in the file. A timestamp is cut, not shifted into UTC. Drug names are reduced to a generic ingredient. Each lab keeps one unit; a unit that cannot be converted is removed and recorded. Duplicate rows, blank required fields, unknown patients, and impossible dates are rejected with a reason. Written results, including HIV status, housing, and smoking, are not copied out.</p>
+      <p>Names, addresses, and every id number are dropped. The clean cohort uses a stable pseudonym. The studio’s query store has no id at all.</p>
+      <p>A count under 10 is refused. So is a count that would leave fewer than 10 people out. A session ledger also refuses a new count when it differs from one already released by fewer than 10. The brief asked only for a written plan for that attack. The ledger is the extra feature, from the way statistical agencies suppress a cell when a neighbor would give it away.</p>
+      <p>On the official extract of 3,539 patients the answer is <strong>66</strong>. Moving every date for a person by the same amount leaves it at 66. That number is not written in the code.</p>
+      <p class="cmd">npm run pipeline -- --data path/to/folder --out reports</p>
+    </div>
+    <div>
+      <h2>Limits, and what was left out</h2>
+      <ul>
+        <li>Generic names are a heuristic, not a full RxNorm file. Combination tablets stay combinations. A few salts may remain.</li>
+        <li>Estimated GFR arrives in two units. There is no honest conversion, so the less common unit is removed rather than mixed.</li>
+        <li>The ledger lives in one server process and one session. New session, or a restart, clears it. Accounts were left out so that hole stays visible.</li>
+        <li>Refusing a count of 1–9 still says the hidden number is in that band. Zero is released, because it names nobody.</li>
+        <li>A separate noise mode can add a random integer. It is not used for 66. Noise would make the date-shift check meaningless.</li>
+        <li>No SQL console. A row is too easy to return. Imaging and genomics are not in these four files.</li>
+      </ul>
+      <h2 style="margin-top:10px">AI log</h2>
+      <p>An AI assistant drafted the pipeline, the rules, and the interface. These first ideas were rejected.</p>
+      <ul>
+        <li><strong>UTC timestamps.</strong> The brief says use the date as written. An evening lab would move onto the next day and change who counts.</li>
+        <li><strong>Delete HbA1c values under 3%.</strong> They are flagged, not dropped. Deleting them would be a silent clinical judgment. The question is about values above 5.7%.</li>
+        <li><strong>Any text containing “diabetes”.</strong> That pulls in prediabetes and type 1. The match is SNOMED 44054006, or the exact word Diabetes only when the code is blank.</li>
+        <li><strong>Every negative lab is impossible.</strong> That deleted bone-density T-scores, which are supposed to be negative. A percent may not be negative. A score may.</li>
+        <li><strong>The download needs a Microsoft sign-in.</strong> Wrong. The brief says no account is needed. The pipeline was run on that file.</li>
+      </ul>
+    </div>
+  </div>
+</body>
+</html>

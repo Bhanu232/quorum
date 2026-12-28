@@ -125,7 +125,7 @@ export async function runBreaks(): Promise<BreakCase[]> {
       setup: "A diagnosis arrives with a patient id that is not in the patient file. It does not create a new person.",
       input: "Condition for patient ghost-9, SNOMED 44054006.",
       outcome: unknown
-        ? "Removed. Reason: no matching patient. The name, the address, and the id number from the patient file are not in the output either \u2014 those fields were dropped for every fixture person."
+        ? "Removed. Reason: no matching patient. The name, the address, and the id number from the patient file are not in the output either — those fields were dropped for every fixture person."
         : "Expected a rejection and did not see one.",
     },
     {
@@ -164,7 +164,7 @@ export async function runBreaks(): Promise<BreakCase[]> {
       setup: "53 mmol/mol is a real HbA1c unit. It is about 7.0%. The row is kept, in percent, and the conversion is counted.",
       input: "LOINC 4548-4, value 53, unit mmol/mol.",
       outcome: converted && converted.affected > 0
-        ? `Kept. ${converted.affected} lab row${converted.affected === 1 ? "" : "s"} had a unit filled in or converted on this fixture, including mmol/mol \u2192 %.`
+        ? `Kept. ${converted.affected} lab row${converted.affected === 1 ? "" : "s"} had a unit filled in or converted on this fixture, including mmol/mol → %.`
         : "Expected a conversion and did not count one.",
     },
   ];

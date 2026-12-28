@@ -34,6 +34,8 @@ Optional flags: `--out` (folder for the reports) and `--key` (the secret behind 
 
 Open the Breaks screen in the app. It runs made-up bad rows through the same pipeline: a wrong unit, an impossible date, an unknown patient, a repeated row, and two queries built to single out one person.
 
+`npm test` checks the same cases, along with the date, unit, drug name, privacy and query rules. It needs no data.
+
 ## The question
 
 How many patients aged 18 or over when they started metformin, with type 2 diabetes, had at least one HbA1c above 5.7% after their first metformin date?

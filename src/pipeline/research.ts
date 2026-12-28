@@ -12,7 +12,9 @@ export type ResearchRow = {
   hba1c: HbaPoint[];
 };
 
-export function countResearch(rows: ResearchRow[]): { count: number; funnel: Record<string, number> } {
+type Funnel = { diabetes: number; metformin: number; adult: number; counted: number };
+
+export function countResearch(rows: ResearchRow[]): { count: number; funnel: Funnel } {
   let diabetes = 0;
   let metformin = 0;
   let adult = 0;

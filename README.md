@@ -1,6 +1,6 @@
 # Quorum
 
-A small clinical data platform. It reads four Synthea-style CSV files, cleans them, removes names and ID numbers, and answers questions with counts only. Counts under 10 are refused, zero included. So are counts that would reveal a small group by complement, or by differing from a count already released in the same session.
+A small clinical data platform. It reads four Synthea-style CSV files, cleans them, removes names and ID numbers, and answers questions with counts only. Counts under 10 are refused, zero included. So are counts that would reveal a small group by complement, or by sitting too close to a count that is already on screen or was released in the same session.
 
 [Watch the demo](demo/Quorum-Demo.mp4) (1 min 41 s, captions, no sound).
 
@@ -18,7 +18,7 @@ npm run dev
 
 Then open http://127.0.0.1:8080
 
-The pipeline command runs on any folder with the same four files. On the official data it takes about 30 seconds and up to 4 GB of memory. It prints the answer and why each row was removed, and the app then shows that data.
+The pipeline command runs on any folder with the same four files. On the official data it takes about 30 seconds and up to 4 GB of memory. It prints the answer and why each row was removed, and the app then shows that data. If a file or a column it needs is missing, it stops and names it.
 
 It writes:
 
@@ -37,7 +37,7 @@ Optional flags: `--out` (folder for the reports) and `--key` (the secret behind 
 
 Open the Breaks screen in the app. It runs made-up bad rows through the same pipeline: a wrong unit, an impossible date, an unknown patient, a repeated row, and two queries built to single out one person.
 
-`npm test` checks the same cases, along with the date, unit, drug name, privacy and query rules. It needs no data.
+`npm test` checks the same cases, along with missing files, renamed columns, dates in the future, and the date, unit, drug name, privacy and query rules. It needs no data.
 
 ## The question
 

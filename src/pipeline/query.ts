@@ -21,6 +21,7 @@ export type SuppressReason =
   | "below_threshold"
   | "complement"
   | "differencing"
+  | "already_shown"
   | "budget"
   | "no_such_measure"
   | "empty_query";
@@ -123,14 +124,49 @@ export function decide(
     if (earlier.key === key) {
       return { decision: { status: "released", count: earlier.count, population }, release: earlier };
     }
-    const diff = symmetric(earlier.members, members);
-    if ((diff.onlyA > 0 && diff.onlyA < k) || (diff.onlyB > 0 && diff.onlyB < k)) {
+    const { onlyA, onlyB } = symmetric(earlier.members, members);
+    if ((onlyA > 0 && onlyA < k) || (onlyB > 0 && onlyB < k)) {
       return { decision: { status: "suppressed", population, reason: "differencing" } };
+    }
+  }
+
+  for (const group of shownGroups(matrix, query)) {
+    const { onlyA, onlyB } = symmetric(group, members);
+    // Taking one count from the other only gives people away when one group sits inside the other.
+    const gap = onlyB === 0 ? onlyA : onlyA === 0 ? onlyB : 0;
+    if (gap > 0 && gap < k) {
+      return { decision: { status: "suppressed", population, reason: "already_shown" } };
     }
   }
 
   const release = { key, count, members };
   return { decision: { status: "released", count, population }, release };
+}
+
+/** Whether a group this size can be counted out loud: neither it nor the people left out of it are a small group. */
+export function isShowable(count: number, population: number, k = K_ANONYMITY): boolean {
+  return count >= k && (count === population || population - count >= k);
+}
+
+/**
+ * Groups whose size is on screen before anyone asks: the research answer, and everyone with the diagnosis, the drug or
+ * the lab that this question narrows. Hypertension shows 1,126, so 1,120 for hypertension and a drug would point at 6.
+ */
+function shownGroups(matrix: CohortMatrix, query: CohortQuery): number[][] {
+  if (query.kind === "research") return [];
+  const { diagnosis, drug, lab } = query;
+  const shown: CohortQuery[] = [{ kind: "research" }];
+  if (diagnosis) shown.push({ kind: "facet", diagnosis });
+  if (drug) shown.push({ kind: "facet", drug });
+  if (lab) shown.push(anyResult(lab.code));
+  return shown
+    .map((item) => membersFor(matrix, item).members)
+    .filter((members) => isShowable(members.length, matrix.population, matrix.k));
+}
+
+/** Everyone with a numeric result for this lab, whatever the value. */
+export function anyResult(code: string): FacetQuery {
+  return { kind: "facet", lab: { code, op: "gte", value: Number.NEGATIVE_INFINITY } };
 }
 
 function symmetric(a: number[], b: number[]): { onlyA: number; onlyB: number } {
@@ -161,6 +197,12 @@ export function suppressionCopy(reason: SuppressReason): { title: string; detail
         title: "Count withheld",
         detail:
           "This result sits within 10 patients of a count already released in this session. The gap between them could name someone, so this one is refused.",
+      };
+    case "already_shown":
+      return {
+        title: "Count withheld",
+        detail:
+          "This result sits within 10 patients of a count the app already shows. The gap between them could name someone, so this one is refused.",
       };
     case "budget":
       return {

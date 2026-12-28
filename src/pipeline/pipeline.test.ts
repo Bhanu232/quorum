@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { parseCsv } from "./csv.ts";
 import { walkCsv } from "./csv-walk.ts";
 import { cohortFiles } from "./cohort.ts";
-import { addDays, completedYears, parseCalendar } from "./dates.ts";
+import { addDays, completedYears, eighteenthBirthday, parseCalendar } from "./dates.ts";
 import { containsMetformin, genericDrugName } from "./drugs.ts";
 import { runPipeline } from "./engine.ts";
+import { checkFolder } from "./inputs.ts";
 import { shiftDaysForPatient } from "./privacy.ts";
 import { decide } from "./query.ts";
 import { countResearch, shiftResearchRow } from "./research.ts";
 import { runBreaks } from "./stress.ts";
+import type { PipelineInput } from "./types.ts";
 import { canonicalizeLab } from "./units.ts";
 
 test("calendar dates ignore the clock and the timezone", () => {
@@ -54,6 +58,9 @@ test("brands, packs and salts that are the drug get a generic name", () => {
     ["sodium chloride 9 MG/ML Injectable Solution", "sodium chloride"],
     ["potassium chloride 10 MEQ Oral Tablet", "potassium chloride"],
     ["ferrous sulfate 325 MG Oral Tablet", "ferrous sulfate"],
+    ["Calcium acetate 667 MG Oral Capsule", "calcium acetate"],
+    ["Naproxen sodium 220 MG Oral Tablet", "naproxen"],
+    ["Loratadine 5 MG Chewable Tablet", "loratadine"],
     ["Acetaminophen 160 MG Chewable Tablet", "acetaminophen"],
     ["0.3 ML EPINEPHrine 1 MG/ML Auto-Injector", "epinephrine"],
     ["Acetaminophen/HYDROcodone", "acetaminophen / hydrocodone"],
@@ -247,7 +254,7 @@ test("clean cohort keeps a pseudonym and one shift, and drops the source id", as
   const person = cohort.patients[0];
   assert.ok(person);
   assert.match(person.id, /^q-[0-9a-f]{16}$/);
-  const shift = await shiftDaysForPatient("cohort-test", "SECRET-9");
+  const shift = await shiftDaysForPatient("cohort-test", "SECRET-9", "1980-01-01");
   assert.equal(person.birthdate, addDays("1980-01-01", shift));
   assert.equal(cohort.conditions[0]?.start, addDays("2010-01-01", shift));
   assert.equal(cohort.conditions[0]?.patient, person.id);
@@ -267,4 +274,108 @@ test("break fixtures are actually rejected", async () => {
   for (const item of cases) {
     assert.equal(item.outcome.includes("Expected"), false, item.id + " " + item.outcome);
   }
+});
+
+/** A small study: unless healthy, a person has type 2 diabetes, takes metformin from 2015-04-01 and has one later HbA1c. */
+function study(people: { birth?: string; hba1c?: string; labDate?: string; healthy?: boolean }[]): PipelineInput {
+  const rows = (records: Record<string, string>[]) => records.map((record, index) => ({ line: index + 2, record }));
+  const table = (file: string, records: Record<string, string>[]) => ({ file, rows: rows(records), emptyLines: 0 });
+  const ids = people.map((person, index) => ({ ...person, patient: `p${index}` }));
+  const treated = ids.filter((person) => !person.healthy);
+  return {
+    patients: table("patients.csv", ids.map(({ patient, birth }) => ({ id: patient, birthdate: birth ?? "1960-01-01" }))),
+    conditions: table(
+      "conditions.csv",
+      treated.map(({ patient }) => ({ patient, start: "2010-01-01", code: "44054006", description: "Diabetes" })),
+    ),
+    medications: table(
+      "medications.csv",
+      treated.map(({ patient }) => ({ patient, start: "2015-04-01", code: "860975", description: "Metformin 500 MG Oral Tablet" })),
+    ),
+    observations: table(
+      "observations.csv",
+      ids.map(({ patient, hba1c, labDate }) => ({
+        patient,
+        date: labDate ?? "2016-01-01",
+        code: "4548-4",
+        description: "Hemoglobin A1c",
+        value: hba1c ?? "7",
+        units: "%",
+        type: "numeric",
+      })),
+    ),
+    studyKey: "test",
+    today: "2026-12-28",
+    sourceLabel: "test",
+    sourceNote: "test",
+  };
+}
+
+const many = <T>(count: number, item: T) => Array.from({ length: count }, () => item);
+
+test("a date after the day the pipeline runs is removed and recorded", async () => {
+  const { report, rejections } = await runPipeline(study([...many(12, {}), { labDate: "2150-01-01" }, ...many(20, { hba1c: "5" })]));
+  assert.deepEqual(rejections, [{ file: "observations.csv", line: 14, reason: "future_date" }]);
+  assert.equal(report.research.count, 12);
+});
+
+test("two steps fewer than 10 people apart are not both shown", async () => {
+  // Of 100 people, 60 have diabetes and take metformin, 56 of those are adults, and 36 match.
+  const { report } = await runPipeline(
+    study([...many(36, {}), ...many(20, { hba1c: "5" }), ...many(4, { birth: "2005-01-01" }), ...many(40, { healthy: true })]),
+  );
+  const shown = Object.fromEntries(report.research.funnel.map((step) => [step.id, step.count]));
+  assert.deepEqual(shown, { diabetes: 60, metformin: 60, adult: null, counted: 36 });
+});
+
+test("a count close to one already on screen is refused in a new session", () => {
+  const person = (index: number) => ({
+    d: index < 40 ? [0] : [],
+    m: index < 36 ? [0] : [],
+    l: [],
+    dm: 0 as const,
+    metAge: null,
+    a1cAfter: null,
+  });
+  const matrix = {
+    k: 10,
+    population: 100,
+    diagnoses: [{ code: "59621000", name: "Hypertension" }],
+    drugs: ["lisinopril"],
+    labs: [],
+    rows: Array.from({ length: 100 }, (_, index) => person(index)),
+  };
+  const everyone = decide(matrix, { kind: "facet", diagnosis: "59621000" }, [], 0).decision;
+  assert.equal(everyone.status === "released" && everyone.count, 40);
+  const narrower = decide(matrix, { kind: "facet", diagnosis: "59621000", drug: "lisinopril" }, [], 0).decision;
+  assert.equal(narrower.status === "suppressed" && narrower.reason, "already_shown");
+});
+
+test("a shift never moves an 18th birthday away from the other dates", async () => {
+  for (const birth of ["1996-02-29", "1997-04-01", "1999-12-31", "2000-02-29", "2000-03-01", "2001-07-15"]) {
+    for (let id = 0; id < 40; id += 1) {
+      const shift = await shiftDaysForPatient("test", `p${id}`, birth);
+      assert.ok(shift !== 0 && Math.abs(shift) <= 730);
+      const start = eighteenthBirthday(birth);
+      assert.equal(completedYears(birth, start), 18);
+      assert.equal(completedYears(addDays(birth, shift), addDays(start, shift)), 18);
+      assert.equal(completedYears(addDays(birth, shift), addDays(start, shift - 1)), 17);
+    }
+  }
+  const { report } = await runPipeline(study([...many(20, { birth: "1997-04-01" }), ...many(20, { birth: "1997-04-02" })]));
+  assert.equal(report.research.count, 20);
+  assert.equal(report.research.dateShift.unchanged, true);
+});
+
+test("a missing file or a renamed column is named before the run", () => {
+  const folder = mkdtempSync(join(tmpdir(), "quorum-inputs-"));
+  writeFileSync(join(folder, "patients.csv"), "\uFEFFId,BIRTHDATE,DEATHDATE\n1,1960-01-01,\n");
+  writeFileSync(join(folder, "conditions.csv"), "START,STOP,PATIENT,CODE,DESCRIPTION\n");
+  writeFileSync(join(folder, "medications.csv"), "BEGIN,PATIENT,CODE,DESCRIPTION\n2015-04-01,1,860975,Metformin\n");
+  const { problems, warnings } = checkFolder(folder);
+  assert.deepEqual(problems, [
+    "medications.csv has no START column. It has: BEGIN, PATIENT, CODE, DESCRIPTION.",
+    `observations.csv is missing from ${folder}.`,
+  ]);
+  assert.deepEqual(warnings, ["medications.csv has no STOP column, so stop dates are treated as blank."]);
 });

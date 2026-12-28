@@ -1,9 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseCsv } from "../src/pipeline/csv.ts";
 import { walkCsv } from "../src/pipeline/csv-walk.ts";
 import { cohortFiles } from "../src/pipeline/cohort.ts";
 import { RESEARCH_QUESTION, REASON_LABEL, runPipeline } from "../src/pipeline/engine.ts";
+import { checkFolder } from "../src/pipeline/inputs.ts";
 import { DEFAULT_MATRIX_PATH } from "../src/data/load-matrix.ts";
 import type { RawTable, Rejection } from "../src/pipeline/types.ts";
 
@@ -22,6 +23,13 @@ if (!dataDir) {
 }
 
 const folder = resolveFolder(resolve(dataDir));
+const { problems, warnings } = checkFolder(folder);
+if (problems.length > 0) {
+  console.error(`The pipeline did not run, and nothing was changed.\n${problems.map((item) => `  ${item}`).join("\n")}`);
+  process.exit(1);
+}
+for (const item of warnings) console.warn(`Warning: ${item}`);
+
 const studyKey = option("--key") || process.env.QUORUM_STUDY_KEY || "quorum-public-demo";
 
 const patients = loadTable(folder, "patients.csv");
@@ -42,13 +50,16 @@ const { report, matrix, rejections, withheld, cohort } = await runPipeline({
   includeCohort: true,
 });
 
-const answer = report.research.released ? String(report.research.count) : "withheld (under the threshold of 10, or too close to another published step)";
+const answer = report.research.released ? String(report.research.count) : "withheld (fewer than 10 patients match, or fewer than 10 are left out)";
 console.log(RESEARCH_QUESTION);
 console.log(`Answer: ${answer}`);
 console.log(`Date shift leaves the answer unchanged: ${report.research.dateShift.unchanged ? "yes" : "NO"}`);
 console.log("");
 for (const file of report.files) {
   console.log(`${file.file}: read ${file.read}, kept ${file.accepted}, removed ${file.rejected}`);
+}
+for (const file of report.files) {
+  if (file.read > 0 && file.accepted === 0) console.warn(`Warning: every row of ${file.file} was removed. The reasons are below.`);
 }
 console.log("");
 console.log("Removals:");
@@ -90,15 +101,8 @@ function loadTable(folderPath: string, name: string): RawTable {
   return { file: name, rows: parsed.rows, emptyLines: parsed.emptyLines };
 }
 
+/** The folder itself, or the csv folder inside it that the download unpacks to. */
 function resolveFolder(input: string): string {
   const candidates = [input, join(input, "csv"), join(input, "coherent-clinical-data-csv")];
-  for (const candidate of candidates) {
-    try {
-      readFileSync(join(candidate, "patients.csv"));
-      return candidate;
-    } catch {
-      continue;
-    }
-  }
-  throw new Error(`No patients.csv in ${input}. Expected the four CSVs in that folder, or in a csv/ subfolder.`);
+  return candidates.find((candidate) => existsSync(join(candidate, "patients.csv"))) ?? input;
 }

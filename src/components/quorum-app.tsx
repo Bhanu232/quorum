@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Moon, Sun } from "lucide-react";
 import report from "@/data/studio-report.json";
 import { REASON_LABEL } from "@/pipeline/engine";
@@ -73,7 +73,7 @@ export function QuorumApp() {
               type="button"
               onClick={toggleTheme}
               aria-pressed={dark}
-              className="inline-flex min-h-11 items-center gap-2 rounded-full bg-card px-3 text-sm text-ink lift"
+              className="inline-flex min-h-11 items-center gap-2 rounded-full bg-card px-3 text-sm text-ink lift lg:mt-4"
             >
               {dark ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
               {dark ? "Light" : "Dark"}
@@ -216,14 +216,14 @@ function RulesView() {
     <article className="space-y-6">
       <div>
         <p className="text-sm font-medium text-teal">Normalization</p>
-        <h1 className="mt-2 font-display text-4xl">The rules, and how many rows each one touched</h1>
+        <h1 className="mt-2 font-display text-4xl">The rules, and how much each one touched</h1>
       </div>
       <ul className="space-y-3">
         {report.rules.map((rule) => (
           <li key={rule.id} className="rounded-2xl bg-card p-4 lift sm:p-5">
             <div className="flex items-baseline justify-between gap-4">
               <h2 className="font-display text-xl">{rule.title}</h2>
-              <p className="shrink-0 tabular-nums text-sm text-teal">{rule.affected.toLocaleString()} rows</p>
+              <p className="shrink-0 tabular-nums text-sm text-teal">{rule.affected.toLocaleString()} {rule.counts}</p>
             </div>
             <p className="mt-2 text-pretty text-sm text-muted">{rule.detail}</p>
           </li>
@@ -266,7 +266,7 @@ function PrivacyView() {
             <span className="text-ink">The complement.</span> If {report.population.toLocaleString()} people are in the cohort and a question matches all but a few, those few are identified as a set. Any count whose remainder is under 10 is refused, even when the count itself is large.
           </p>
           <p>
-            <span className="text-ink">The difference.</span> “HbA1c above 6.4” and then “above 6.5” can isolate the people in that thin slice, even when both counts are large. This session remembers every group it has released and refuses a new one when the two groups differ by fewer than 10 people.
+            <span className="text-ink">The difference.</span> “HbA1c above 6.4” and then “above 6.5” can isolate the people in that thin slice, even when both counts are large. This session remembers every group it has released and refuses a new one when the two groups differ by fewer than 10 people. A new count is also checked against the counts already on screen, even in a new session.
           </p>
           <p>
             <span className="text-ink">A new session.</span> Nothing here stops someone from starting over, or from splitting the questions across two people. A real deployment would bind the ledger to a named researcher and a project, keep it for the life of the approval, and review questions that overlap. Accounts were left out on purpose. The “new session” control on the query screen exists so that hole is visible, not hidden.
@@ -292,6 +292,7 @@ function QueryView() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AskResult | null>(null);
   const [ledger, setLedger] = useState<{ ask: string; result: AskResult }[]>([]);
+  const answer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const existing = sessionStorage.getItem("quorum-session");
@@ -303,6 +304,11 @@ function QueryView() {
     sessionStorage.setItem("quorum-session", next);
     setSessionId(next);
   }, []);
+
+  // The answer sits below the form, so bring it into view. Otherwise a click on a button above seems to do nothing.
+  useEffect(() => {
+    if (result || error) answer.current?.scrollIntoView({ block: "nearest" });
+  }, [result, error]);
 
   const needle = find.trim().toLowerCase();
   const matchedDiagnoses = useMemo(
@@ -539,7 +545,9 @@ function QueryView() {
         </button>
       </form>
 
-      <ResultPanel result={result} error={error} pending={pending} mode={mode} />
+      <div ref={answer} className="scroll-my-6">
+        <ResultPanel result={result} error={error} pending={pending} mode={mode} />
+      </div>
 
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-display text-2xl">This session</h2>

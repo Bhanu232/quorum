@@ -4,16 +4,10 @@ export type Rejection = { file: string; line: number; reason: string };
 
 export type FileStat = { file: string; read: number; accepted: number; rejected: number; emptyLines: number };
 
-export type RuleEffect = { id: string; title: string; detail: string; affected: number };
+/** `counts` says what `affected` is a number of: rows, dates, values, blanks or patients. */
+export type RuleEffect = { id: string; title: string; detail: string; affected: number; counts: string };
 
 export type WarningNote = { id: string; title: string; detail: string; count: number };
-
-export type ResearchFunnelStep = {
-  id: string;
-  label: string;
-  detail: string;
-  count: number;
-};
 
 export type CatalogDiagnosis = { code: string; name: string; patients: number };
 export type CatalogDrug = { name: string; patients: number };
@@ -79,6 +73,8 @@ export type PipelineInput = {
   /** When set, each call reads the observation file again instead of using `observations.rows`. */
   observationWalk?: (onRow: (row: { line: number; record: Record<string, string> }) => void) => { emptyLines: number; rows: number };
   studyKey: string;
+  /** Births, deaths, starts and labs dated after this day are removed. Defaults to the day the pipeline runs. */
+  today?: string;
   sourceLabel: string;
   sourceNote: string;
   /** When true, also return a clean cohort: pseudonyms and shifted dates, no source ids. */

@@ -1,9 +1,10 @@
-import { parseCalendar, completedYears, addDays } from "./dates.ts";
+import { parseCalendar, completedYears, addDays, localToday } from "./dates.ts";
 import { containsMetformin, genericDrugName } from "./drugs.ts";
 import { shiftResearchRow, countResearch, isType2Diabetes, RESEARCH_QUESTION } from "./research.ts";
 import { IDENTIFIER_COLUMNS, pseudonym, shiftDaysForPatient, hmacHex } from "./privacy.ts";
+import { anyResult, decide, isShowable, type CohortQuery } from "./query.ts";
 import { canonicalizeLab, modeUnit, parseNumeric, synonymUnit, HBA1C_LOINC } from "./units.ts";
-import { K_ANONYMITY, type CleanCohort, type CohortMatrix, type MatrixRow, type PipelineInput, type PipelineOutput, type RawTable, type Rejection, type ResearchFunnelStep } from "./types.ts";
+import { K_ANONYMITY, type CleanCohort, type CohortMatrix, type MatrixRow, type PipelineInput, type PipelineOutput, type RawTable, type Rejection } from "./types.ts";
 import { pick, type CsvRow } from "./csv.ts";
 
 export { RESEARCH_QUESTION };
@@ -21,7 +22,7 @@ type PatientBuild = {
   labs: Map<string, { name: string; unit: string; min: number; max: number }>;
 };
 
-const FUNNEL_COPY: { id: string; label: string; detail: string }[] = [
+const FUNNEL_COPY = [
   {
     id: "diabetes",
     label: "Type 2 diabetes",
@@ -42,7 +43,7 @@ const FUNNEL_COPY: { id: string; label: string; detail: string }[] = [
     label: "And a later HbA1c was above 5.7%",
     detail: "LOINC 4548-4, in percent, on a calendar day after the first metformin date. The same day does not count.",
   },
-];
+] as const;
 
 export async function runPipeline(input: PipelineInput): Promise<PipelineOutput> {
   const rejections: Rejection[] = [];
@@ -63,6 +64,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
   const removed = (...reasons: string[]) => rejections.filter((item) => reasons.includes(item.reason)).length;
 
   const includeCohort = input.includeCohort === true;
+  const today = input.today ?? localToday();
   const clean: CleanCohort = { patients: [], conditions: [], medications: [], observations: [] };
 
   const patients = new Map<string, PatientBuild>();
@@ -83,6 +85,10 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
       reject(input.patients.file, line, birthParsed.reason === "blank" ? "missing_birthdate" : "impossible_date");
       continue;
     }
+    if (birthParsed.iso > today) {
+      reject(input.patients.file, line, "future_date");
+      continue;
+    }
     if (birthParsed.truncatedTime) timestampsTruncated += 1;
 
     let death: string | null = null;
@@ -92,6 +98,10 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
       const deathParsed = parseCalendar(deathRaw);
       if (!deathParsed.ok) {
         reject(input.patients.file, line, "impossible_date");
+        continue;
+      }
+      if (deathParsed.iso > today) {
+        reject(input.patients.file, line, "future_date");
         continue;
       }
       if (deathParsed.truncatedTime) timestampsTruncated += 1;
@@ -111,7 +121,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
     if (!pseudo.startsWith("q-") || pseudo.length < 10) {
       throw new Error("Pseudonym generator returned an unexpected id.");
     }
-    const shift = await shiftDaysForPatient(input.studyKey, id);
+    const shift = await shiftDaysForPatient(input.studyKey, id, birthParsed.iso);
     patients.set(id, {
       pseudo,
       birth: birthParsed.iso,
@@ -157,6 +167,10 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
     const start = parseOptionalDate(startRaw, true);
     if (!start.ok) {
       reject(input.conditions.file, line, "impossible_date");
+      continue;
+    }
+    if (start.iso && start.iso > today) {
+      reject(input.conditions.file, line, "future_date");
       continue;
     }
     if (start.truncated) timestampsTruncated += 1;
@@ -232,6 +246,11 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
     const start = parseOptionalDate(startRaw, false);
     if (!start.ok || !start.iso) {
       reject(input.medications.file, line, !start.ok && start.missing ? "missing_start" : "impossible_date");
+      continue;
+    }
+    // Only the start has to be in the past. A prescription can have a stop date that is still to come.
+    if (start.iso > today) {
+      reject(input.medications.file, line, "future_date");
       continue;
     }
     if (start.truncated) timestampsTruncated += 1;
@@ -346,6 +365,10 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
     const date = parseOptionalDate(dateRaw, false);
     if (!date.ok || !date.iso) {
       reject(input.observations.file, line, !date.ok && date.missing ? "missing_date" : "impossible_date");
+      return;
+    }
+    if (date.iso > today) {
+      reject(input.observations.file, line, "future_date");
       return;
     }
     if (date.truncated) timestampsTruncated += 1;
@@ -510,9 +533,19 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
   };
 
   const population = rows.length;
-  const dxPatients = countByIndex(rows, diagnoses.length, (row, index) => row.d.includes(index));
-  const drugPatients = countByIndex(rows, drugs.length, (row, index) => row.m.includes(index));
-  const labPatients = labs.map((_, index) => rows.filter((row) => row.l.some((item) => item[0] === index)).length);
+  // A name is listed with its count only when the Query screen would answer that same question.
+  const listed = <T extends { name: string }>(items: T[], ask: (item: T) => CohortQuery) =>
+    items
+      .flatMap((item) => {
+        const { decision } = decide(matrix, ask(item), [], 0);
+        return decision.status === "released" ? [{ ...item, patients: decision.count }] : [];
+      })
+      .sort((a, b) => b.patients - a.patients || a.name.localeCompare(b.name));
+  const catalog = {
+    diagnoses: listed(diagnoses, (item) => ({ kind: "facet", diagnosis: item.code })),
+    drugs: listed(drugs.map((name) => ({ name })), (item) => ({ kind: "facet", drug: item.name })),
+    labs: listed(labs, (item) => anyResult(item.code)),
+  };
 
   const hba1cValues: number[] = [];
   const hba1cMeta = labs.findIndex((lab) => lab.code === HBA1C_LOINC);
@@ -525,23 +558,20 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
   const pair = findDifferencingPair(hba1cValues);
   const hba1cName = hba1cMeta >= 0 ? labs[hba1cMeta]!.name : "HbA1c";
 
-  const funnelBase: ResearchFunnelStep[] = [
-    { ...FUNNEL_COPY[0]!, count: unshifted.funnel.diabetes ?? 0 },
-    { ...FUNNEL_COPY[1]!, count: unshifted.funnel.metformin ?? 0 },
-    { ...FUNNEL_COPY[2]!, count: unshifted.funnel.adult ?? 0 },
-    { ...FUNNEL_COPY[3]!, count: unshifted.funnel.counted ?? 0 },
-  ];
-  const funnel = funnelBase.map((step) => {
-    const released = step.count >= K_ANONYMITY && (step.count === population || population - step.count >= K_ANONYMITY);
-    return {
-      id: step.id,
-      label: step.label,
-      detail: step.detail,
-      count: released ? step.count : null,
-      released,
-    };
-  });
-  const showAnswer = unshifted.count >= K_ANONYMITY && (unshifted.count === population || population - unshifted.count >= K_ANONYMITY);
+  // Each step sits inside the one before, so two counts 1 to 9 apart would point at the few people between them.
+  // The answer comes first, and a step too close to a count already shown is withheld.
+  const showStep = (count: number, shown: (number | null)[]) => {
+    const clear = shown.every((other) => other === null || other === count || Math.abs(other - count) >= K_ANONYMITY);
+    return clear && isShowable(count, population) ? count : null;
+  };
+  const allMetformin = catalog.drugs.find((item) => item.name === "metformin")?.patients ?? null;
+  const counted = showStep(unshifted.count, []);
+  const diabetes = showStep(unshifted.funnel.diabetes, [counted]);
+  const metformin = showStep(unshifted.funnel.metformin, [counted, diabetes, allMetformin]);
+  const adult = showStep(unshifted.funnel.adult, [counted, diabetes, allMetformin, metformin]);
+  const steps = { diabetes, metformin, adult, counted };
+  const funnel = FUNNEL_COPY.map((step) => ({ ...step, count: steps[step.id], released: steps[step.id] !== null }));
+  const shiftUnchanged = unshifted.count === shifted.count;
 
   const files = [
     fileStat(input.patients, rejections, patientRead, patientEmpty),
@@ -573,25 +603,30 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
         detail:
           "Dates and timestamps become YYYY-MM-DD. The date token in the file is kept as-is. A timestamp is not converted to UTC, so a late evening does not roll onto the next day.",
         affected: timestampsTruncated,
+        counts: "dates",
       },
       {
         id: "impossible",
         title: "Impossible dates removed",
-        detail: "A date that is not a real calendar day (for example 30 February), or a death date before birth, is removed and recorded.",
-        affected: rejections.filter((item) => item.reason === "impossible_date").length,
+        detail:
+          "A date that is not a real calendar day (for example 30 February), a death date before birth, or a birth, death, start or lab dated after the day the pipeline runs, is removed and recorded.",
+        affected: removed("impossible_date", "future_date"),
+        counts: "rows",
       },
       {
         id: "drugs",
         title: "Generic drug names",
         detail:
-          "Strength, form, and salt are stripped. Brand names we know (Glucophage and the other metformin brands among them) map to the ingredient. Combination products stay combinations, joined with “ / ”. This is a heuristic, not a full RxNorm ingredient file.",
+          "Strength, form, and salt are stripped. A drug that is itself a salt, such as sodium chloride, keeps its whole name. Brand names we know (Glucophage and the other metformin brands among them) map to the ingredient. Combination products stay combinations, joined with “ / ”. This is a heuristic, not a full RxNorm ingredient file.",
         affected: drugsRewritten,
+        counts: "rows",
       },
       {
         id: "units",
         title: "One unit per lab",
         detail: `${unitsConverted.toLocaleString()} rows were converted into the usual unit for that test. ${unitsAssumed.toLocaleString()} had no unit and took that usual unit. ${rejections.filter((item) => item.reason === "incompatible_unit").length.toLocaleString()} were removed because the unit could not be converted. HbA1c is always percent.`,
         affected: unitsConverted + unitsAssumed + rejections.filter((item) => item.reason === "incompatible_unit").length,
+        counts: "rows",
       },
       {
         id: "duplicates",
@@ -599,6 +634,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
         detail:
           "The second copy of the same patient, or the same clinical fact (person, code, date, value), is removed. Encounter and payer ids are not part of the key, because those identifiers are dropped.",
         affected: rejections.filter((item) => item.reason === "duplicate_row" || item.reason === "duplicate_patient").length,
+        counts: "rows",
       },
       {
         id: "blanks",
@@ -606,18 +642,21 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
         detail:
           "A blank death date or stop date means the fact is ongoing, and the row is kept. A blank patient, birth date, drug start, lab date, or lab value removes the row.",
         affected: blanksKept,
+        counts: "blanks kept",
       },
       {
         id: "owners",
         title: "Every fact belongs to a known patient",
         detail: "A condition, drug, or lab whose patient id is not in the accepted patient file is removed. It is not given a new person.",
         affected: rejections.filter((item) => item.reason === "unknown_patient").length,
+        counts: "rows",
       },
       {
         id: "timeline",
         title: "Dates that cannot be in that order",
         detail: `${removed("before_birth", "after_death").toLocaleString()} rows start before birth or after death and were removed. ${removed("stop_before_start").toLocaleString()} rows stop before they start and were removed. ${stopsClamped.toLocaleString()} drug stop dates fall after death. Those rows were kept, and the stop was moved back to the death date.`,
         affected: removed("before_birth", "after_death", "stop_before_start") + stopsClamped,
+        counts: "rows",
       },
       {
         id: "text",
@@ -625,6 +664,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
         detail:
           "HIV status, housing, smoking, and other written results stay out of the clean store. The words are not written anywhere you can read. Each one is logged in withheld.jsonl with its file and line.",
         affected: textRedacted,
+        counts: "rows",
       },
       {
         id: "identifiers",
@@ -632,6 +672,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
         detail:
           "Name, maiden name, address, birthplace, SSN, driver license, passport, ZIP, and coordinates are discarded. A stable pseudonym replaces the source id in the clean cohort. The query store used by the studio has no id at all, because a count does not need one. The study key is not written out.",
         affected: identifiersDropped,
+        counts: "values",
       },
       {
         id: "shift",
@@ -639,6 +680,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
         detail:
           "Each person is shifted by a stable offset of 1 to 730 days, forward or back, on every date. Birth, death, drugs, and labs move together. The research question is asked twice, and the count has to match. The clean cohort contains only the shifted dates. The studio answers with counts and does not show dates.",
         affected: patients.size,
+        counts: "patients",
       },
     ],
     warnings: [
@@ -652,31 +694,18 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
     population,
     kept: { conditions: conditionsKept, medications: medicationsKept, observations: observationsKept, textRedacted },
     research: {
-      released: showAnswer,
-      count: showAnswer ? unshifted.count : null,
+      released: counted !== null,
+      count: counted,
       funnel,
       dateShift: {
-        unchanged: unshifted.count === shifted.count,
+        unchanged: shiftUnchanged,
         policy:
           "Each patient is shifted by the same stable offset on every date in all four files. The research count is computed twice, once on the dates as written and once after the shift.",
-        unshifted: showAnswer ? unshifted.count : null,
-        shifted: shifted.count >= K_ANONYMITY ? shifted.count : null,
+        unshifted: counted,
+        shifted: shiftUnchanged ? counted : null,
       },
     },
-    catalog: {
-      diagnoses: diagnoses
-        .map((item, index) => ({ ...item, patients: dxPatients[index] ?? 0 }))
-        .filter((item) => item.patients >= K_ANONYMITY)
-        .sort((a, b) => b.patients - a.patients || a.name.localeCompare(b.name)),
-      drugs: drugs
-        .map((name, index) => ({ name, patients: drugPatients[index] ?? 0 }))
-        .filter((item) => item.patients >= K_ANONYMITY)
-        .sort((a, b) => b.patients - a.patients || a.name.localeCompare(b.name)),
-      labs: labs
-        .map((item, index) => ({ ...item, patients: labPatients[index] ?? 0 }))
-        .filter((item) => item.patients >= K_ANONYMITY)
-        .sort((a, b) => b.patients - a.patients || a.name.localeCompare(b.name)),
-    },
+    catalog,
     differencingDemo: pair
       ? { code: HBA1C_LOINC, name: hba1cName, first: pair.first, second: pair.second }
       : null,
@@ -715,16 +744,6 @@ function fileStat(table: RawTable, rejections: Rejection[], read = table.rows.le
     rejected,
     emptyLines,
   };
-}
-
-function countByIndex(rows: MatrixRow[], size: number, has: (row: MatrixRow, index: number) => boolean): number[] {
-  const counts = Array.from({ length: size }, () => 0);
-  for (const row of rows) {
-    for (let index = 0; index < size; index += 1) {
-      if (has(row, index)) counts[index] = (counts[index] ?? 0) + 1;
-    }
-  }
-  return counts;
 }
 
 function findDifferencingPair(values: number[]): { first: number; second: number } | null {
@@ -767,6 +786,7 @@ export const REASON_LABEL: Record<string, string> = {
   duplicate_patient: "Repeated patient id",
   missing_birthdate: "Missing birth date",
   impossible_date: "Impossible date",
+  future_date: "Dated in the future",
   missing_patient: "Missing patient id on the row",
   unknown_patient: "No matching patient",
   missing_code: "Missing code",

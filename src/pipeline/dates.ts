@@ -75,6 +75,19 @@ export function completedYears(birth: string, on: string): number {
   return years;
 }
 
+/** First day a person counts as 18, by the same rule as `completedYears`. */
+export function eighteenthBirthday(birth: string): string {
+  const year = Number(birth.slice(0, 4)) + 18;
+  const month = Number(birth.slice(5, 7));
+  const day = Math.min(Number(birth.slice(8, 10)), daysInMonth(year, month));
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** Today's calendar day where the pipeline runs. */
+export function localToday(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 export function addDays(iso: string, days: number): string {
   const year = Number(iso.slice(0, 4));
   const month = Number(iso.slice(5, 7));

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.vercel/
+.tanstack/
+.grok/
+attachments/
+screenshots/
+artifacts/
+*.csv
+*.zip
+.env
+.env.*

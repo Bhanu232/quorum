@@ -49,8 +49,9 @@ export function answerQuery(input: QueryRequest): QueryResponse {
       status: "error",
       count: null,
       population: 0,
-      title: "No data loaded yet",
-      detail: "Run npm run pipeline -- --data path/to/folder in the project folder, then ask again.",
+      title: "No patient data on this copy",
+      detail:
+        "Patient-level data is never uploaded with Quorum, so this screen only answers on your own computer. Set it up there, run npm run pipeline -- --data path/to/folder, then ask again.",
       reason: "no_data",
     });
   }

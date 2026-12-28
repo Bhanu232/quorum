@@ -650,6 +650,11 @@ function ResultPanel({ result, error, pending, mode }: { result: AskResult | nul
         <>
           <h2 className="font-display text-2xl">{result.title}</h2>
           <p className="mt-2 text-pretty text-sm">{result.detail}</p>
+          {result.reason === "no_data" && (
+            <a href="https://github.com/Bhanu232/quorum#run" className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-teal underline">
+              Setup steps on GitHub
+            </a>
+          )}
         </>
       )}
     </section>

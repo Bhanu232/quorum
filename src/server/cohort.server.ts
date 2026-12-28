@@ -1,9 +1,6 @@
-import matrixJson from "../data/matrix.json" with { type: "json" };
+import { matrix } from "../data/load-matrix.ts";
 import { NOISE_BUDGET, isNoiseEpsilon, noisyCount } from "../pipeline/noise.ts";
 import { decide, membersFor, queryKey, suppressionCopy, type CohortQuery, type ReleasedCell } from "../pipeline/query.ts";
-import type { CohortMatrix } from "../pipeline/types.ts";
-
-const matrix = matrixJson as CohortMatrix;
 
 type NoisyCell = { key: string; count: number; epsilon: number };
 

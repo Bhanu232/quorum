@@ -1,25 +1,21 @@
 # Quorum
 
-A small clinical data platform. It reads four Synthea-style CSV files (`patients.csv`, `conditions.csv`, `medications.csv`, `observations.csv`), records every row it removes, normalizes dates, drug names, and lab units, drops names and id numbers, and answers counts only. Counts under 10 are refused. So are counts that would reveal a small group by complement or by differing from a count already released in the same session.
+A small clinical data platform. It answers counts from a de-identified cohort of 3,539 synthetic patients. Counts under 10 are refused. So are counts that would reveal a small group by complement, or by differing from a count already released in the same session.
 
-The studio shows the Coherent extract from the brief (3,539 patients). The answer is computed by the pipeline. It is not hard-coded. The same command runs on any folder with the same four files.
+The cohort and the research answer are already in this repo. Nothing is hard-coded, and you do not need the source CSV files to run the app.
 
 ## Run
 
+Node.js 22 or newer.
+
 ```bash
+git clone https://github.com/Bhanu232/quorum.git
+cd quorum
 npm install
-npm run pipeline -- --data path/to/folder --out reports
-```
-
-`reports/summary.json` is the released report. `reports/rejections.jsonl` is every removed row: file, line, reason. No names and no id numbers.
-
-`reports/cohort/` is the clean dataset. Each person has a stable pseudonym. Every date for that person has been moved by the same number of days. Drug names are generic. Lab units are canonical. Written results and source ids are not in the files.
-
-Optional flags: `--key` (study key, also `QUORUM_STUDY_KEY`), `--studio`, `--matrix`.
-
-```bash
 npm run dev
 ```
+
+Open http://127.0.0.1:8080
 
 ## The question
 

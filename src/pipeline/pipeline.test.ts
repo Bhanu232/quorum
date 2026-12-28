@@ -50,6 +50,10 @@ test("metformin brand and salt collapse to one generic", () => {
 test("brands, packs and salts that are the drug get a generic name", () => {
   const names: [string, string][] = [
     ["Yaz 28 Day Pack", "drospirenone / ethinyl estradiol"],
+    ["Estrostep Fe 28 Day Pack", "ethinyl estradiol / norethindrone"],
+    ["Pulmozyme (Dornase Alfa)", "dornase alfa"],
+    ["Penicillin G 375 MG/ML Injectable Solution", "penicillin g"],
+    ["Penicillin V Potassium 250 MG Oral Tablet", "penicillin v"],
     ["Levora 0.15/30 28 Day Pack", "ethinyl estradiol / levonorgestrel"],
     ["Norinyl 1+50 28 Day Pack", "mestranol / norethindrone"],
     ["NuvaRing 0.12/0.015 MG per 24HR 21 Day Vaginal Ring", "ethinyl estradiol / etonogestrel"],

@@ -44,6 +44,8 @@ const BRAND_TO_GENERIC: Record<string, string> = {
   trinessa: "ethinyl estradiol / norgestimate",
   yaz: "drospirenone / ethinyl estradiol",
   verzenio: "abemaciclib",
+  "estrostep fe": "ethinyl estradiol / norethindrone",
+  "pulmozyme dornase alfa": "dornase alfa",
   "vitamin b": "vitamin b12",
 };
 
@@ -126,7 +128,6 @@ const DROP_WORDS = new Set([
   "units",
   "iu",
   "meq",
-  "g",
   "hydrochloride",
   "hcl",
   "sodium",
@@ -176,6 +177,9 @@ const DROP_WORDS = new Set([
   "system",
   "abuse",
   "deterrent",
+  "modified",
+  "inhalation",
+  "inhalant",
 ]);
 
 const METFORMIN_BRAND = /\b(glucophage|fortamet|glumetza|riomet)\b/i;

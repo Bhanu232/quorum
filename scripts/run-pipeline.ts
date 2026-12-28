@@ -1,9 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseCsv } from "../src/pipeline/csv.ts";
 import { walkCsv } from "../src/pipeline/csv-walk.ts";
 import { cohortFiles } from "../src/pipeline/cohort.ts";
 import { RESEARCH_QUESTION, REASON_LABEL, runPipeline } from "../src/pipeline/engine.ts";
+import { DEFAULT_MATRIX_PATH } from "../src/data/load-matrix.ts";
 import type { RawTable } from "../src/pipeline/types.ts";
 
 const args = process.argv.slice(2);
@@ -27,7 +28,7 @@ const patients = loadTable(folder, "patients.csv");
 const conditions = loadTable(folder, "conditions.csv");
 const medications = loadTable(folder, "medications.csv");
 const observations = { file: "observations.csv", rows: [], emptyLines: 0 };
-const out = option("--out");
+const out = option("--out") || "reports";
 
 const { report, matrix, rejections, cohort } = await runPipeline({
   patients,
@@ -36,9 +37,9 @@ const { report, matrix, rejections, cohort } = await runPipeline({
   observations,
   observationWalk: (onRow) => walkCsv(join(folder, "observations.csv"), onRow),
   studyKey,
-  sourceLabel: option("--label") || `Folder ${folder}`,
+  sourceLabel: option("--label") || `${basename(folder)}, ${patients.rows.length.toLocaleString("en-GB")} patients`,
   sourceNote: option("--note") || "Loaded from the folder passed to the pipeline. No patient id or answer is hard-coded.",
-  includeCohort: Boolean(out),
+  includeCohort: true,
 });
 
 const answer = report.research.released ? String(report.research.count) : "withheld (under the threshold of 10, or too close to another published step)";
@@ -55,34 +56,27 @@ for (const item of report.rejections) {
   console.log(`  ${item.count}\t${item.file}\t${REASON_LABEL[item.reason] ?? item.reason}`);
 }
 
-if (out) {
-  mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "summary.json"), JSON.stringify(report, null, 2));
-  const lines = rejections.map((item) => JSON.stringify({ file: item.file, line: item.line, reason: item.reason }));
-  writeFileSync(join(out, "rejections.jsonl"), lines.join("\n") + (lines.length ? "\n" : ""));
-  if (cohort) {
-    const cohortDir = join(out, "cohort");
-    mkdirSync(cohortDir, { recursive: true });
-    for (const file of cohortFiles(cohort)) {
-      writeFileSync(join(cohortDir, file.name), file.body);
-    }
-    console.log(`Wrote clean cohort (${cohort.patients.length} people) to ${cohortDir}`);
+mkdirSync(out, { recursive: true });
+writeFileSync(join(out, "summary.json"), JSON.stringify(report, null, 2));
+const lines = rejections.map((item) => JSON.stringify({ file: item.file, line: item.line, reason: item.reason }));
+writeFileSync(join(out, "rejections.jsonl"), lines.join("\n") + (lines.length ? "\n" : ""));
+if (cohort) {
+  const cohortDir = join(out, "cohort");
+  mkdirSync(cohortDir, { recursive: true });
+  for (const file of cohortFiles(cohort)) {
+    writeFileSync(join(cohortDir, file.name), file.body);
   }
-  console.log(`\nWrote ${join(out, "summary.json")} and rejections.jsonl (${rejections.length} rows).`);
 }
+console.log(`\nWrote summary.json, rejections.jsonl (${rejections.length} rows) and the clean cohort to ${out}`);
 
-const studio = option("--studio");
-if (studio) {
-  mkdirSync(dirname(studio), { recursive: true });
-  writeFileSync(studio, JSON.stringify(report));
-  console.log(`Wrote ${studio}`);
-}
-const matrixPath = option("--matrix");
-if (matrixPath) {
-  mkdirSync(dirname(matrixPath), { recursive: true });
-  writeFileSync(matrixPath, JSON.stringify(matrix));
-  console.log(`Wrote ${matrixPath} (${matrix.population} anonymous rows).`);
-}
+// The two files the app reads: released totals for the screens, and anonymous rows for the Query screen.
+const studio = option("--studio") || "src/data/studio-report.json";
+mkdirSync(dirname(studio), { recursive: true });
+writeFileSync(studio, JSON.stringify(report));
+const matrixPath = option("--matrix") || DEFAULT_MATRIX_PATH;
+mkdirSync(dirname(matrixPath), { recursive: true });
+writeFileSync(matrixPath, JSON.stringify(matrix));
+console.log("The app now shows this data. Start it with: npm run dev");
 
 function loadTable(folderPath: string, name: string): RawTable {
   const text = readFileSync(join(folderPath, name), "utf8");

@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { discreteLaplace, noisyCount } from "./noise.ts";
 import { answerQuery } from "../server/cohort.server.ts";
+
+// A made-up cohort of 40 people, so these tests run without any data folder.
+const fixture = join(mkdtempSync(join(tmpdir(), "quorum-")), "matrix.json");
+writeFileSync(
+  fixture,
+  JSON.stringify({
+    k: 10,
+    population: 40,
+    diagnoses: [],
+    drugs: [],
+    labs: [{ code: "4548-4", name: "HbA1c", unit: "%" }],
+    rows: Array.from({ length: 40 }, () => ({ d: [], m: [], l: [[0, 8, 5]], dm: 1, metAge: 40, a1cAfter: 8 })),
+  }),
+);
+process.env.QUORUM_MATRIX = fixture;
 
 test("discrete Laplace is zero when the draw always succeeds immediately", () => {
   assert.equal(discreteLaplace(1, () => 0), 0);
@@ -72,4 +90,16 @@ test("the noise budget refuses a new question instead of going negative", () => 
   assert.equal(refused.reason, "budget");
   assert.equal(refused.count, null);
   assert.equal(refused.epsilonSpent, 4);
+});
+
+test("before the pipeline has run, a query explains what to do", () => {
+  process.env.QUORUM_MATRIX = join(tmpdir(), "quorum-no-such-file.json");
+  try {
+    const answer = answerQuery({ sessionId: crypto.randomUUID(), kind: "research" });
+    assert.equal(answer.status, "error");
+    assert.equal(answer.count, null);
+    assert.match(answer.detail, /npm run pipeline/);
+  } finally {
+    process.env.QUORUM_MATRIX = fixture;
+  }
 });

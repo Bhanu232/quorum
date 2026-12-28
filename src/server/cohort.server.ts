@@ -1,6 +1,7 @@
-import { matrix } from "../data/load-matrix.ts";
+import { loadMatrix } from "../data/load-matrix.ts";
 import { NOISE_BUDGET, isNoiseEpsilon, noisyCount } from "../pipeline/noise.ts";
 import { decide, membersFor, queryKey, suppressionCopy, type CohortQuery, type ReleasedCell } from "../pipeline/query.ts";
+import type { CohortMatrix } from "../pipeline/types.ts";
 
 type NoisyCell = { key: string; count: number; epsilon: number };
 
@@ -14,6 +15,7 @@ type Session = {
 
 const sessions = new Map<string, Session>();
 const MAX_SESSIONS = 200;
+let sessionsVersion: number | null = null;
 
 export type QueryRequest = {
   sessionId: string;
@@ -27,7 +29,7 @@ export type QueryRequest = {
 };
 
 export type QueryResponse = {
-  status: "released" | "empty" | "suppressed";
+  status: "released" | "empty" | "suppressed" | "error";
   count: number | null;
   population: number;
   title: string;
@@ -40,8 +42,25 @@ export type QueryResponse = {
 };
 
 export function answerQuery(input: QueryRequest): QueryResponse {
+  const loaded = loadMatrix();
+  if (!loaded) {
+    return exact({
+      status: "error",
+      count: null,
+      population: 0,
+      title: "No data loaded yet",
+      detail: "Run npm run pipeline -- --data path/to/folder in the project folder, then ask again.",
+      reason: "no_data",
+    });
+  }
+  const { matrix, version } = loaded;
+  if (version !== sessionsVersion) {
+    // Sessions remember row numbers, which mean nothing once the data changes.
+    sessions.clear();
+    sessionsVersion = version;
+  }
   const session = takeSession(input.sessionId);
-  if (input.mode === "noisy") return answerNoisy(input, session);
+  if (input.mode === "noisy") return answerNoisy(matrix, input, session);
   const query = toQuery(input);
   const { decision, release } = decide(matrix, query, session.prior, session.used);
   session.used += 1;
@@ -81,7 +100,7 @@ export function answerQuery(input: QueryRequest): QueryResponse {
   });
 }
 
-function answerNoisy(input: QueryRequest, session: Session): QueryResponse {
+function answerNoisy(matrix: CohortMatrix, input: QueryRequest, session: Session): QueryResponse {
   const epsilon = input.epsilon ?? 1;
   const query = toQuery(input);
   session.touched = Date.now();

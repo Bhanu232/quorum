@@ -7,6 +7,8 @@ attachments/
 screenshots/
 artifacts/
 *.csv
+reports/
+src/data/matrix.json
 *.zip
 .env
 .env.*

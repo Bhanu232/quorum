@@ -1,9 +1,10 @@
 import { loadMatrix } from "../data/load-matrix.ts";
 import { NOISE_BUDGET, isNoiseEpsilon, noisyCount } from "../pipeline/noise.ts";
 import { decide, membersFor, queryKey, suppressionCopy, type CohortQuery, type ReleasedCell } from "../pipeline/query.ts";
-import type { CohortMatrix } from "../pipeline/types.ts";
+import { K_ANONYMITY, type CohortMatrix } from "../pipeline/types.ts";
 
-type NoisyCell = { key: string; count: number; epsilon: number };
+/** `count` is null when the question was refused, so asking again cannot draw a new number. */
+type NoisyCell = { key: string; count: number | null; epsilon: number };
 
 type Session = {
   prior: ReleasedCell[];
@@ -128,6 +129,7 @@ function answerNoisy(matrix: CohortMatrix, input: QueryRequest, session: Session
   const key = `${queryKey(query)}|e:${epsilon}`;
   const cached = session.noisy.find((item) => item.key === key);
   if (cached) {
+    if (cached.count === null) return noisyRefusal(matrix, session, epsilon);
     return noisyShell(session, epsilon, {
       status: "released",
       count: cached.count,
@@ -149,9 +151,14 @@ function answerNoisy(matrix: CohortMatrix, input: QueryRequest, session: Session
   }
 
   const { members } = membersFor(matrix, query);
-  const count = noisyCount(members.length, epsilon, input.rng);
+  const noisy = noisyCount(members.length, epsilon, input.rng);
+  // The minimum of 10 covers the real group, the people left out of it, and the number shown.
+  const k = matrix.k || K_ANONYMITY;
+  const leftOut = matrix.population - members.length;
+  const count = members.length < k || (leftOut > 0 && leftOut < k) || noisy < k ? null : noisy;
   session.epsilonSpent += epsilon;
   session.noisy.push({ key, count, epsilon });
+  if (count === null) return noisyRefusal(matrix, session, epsilon);
   return noisyShell(session, epsilon, {
     status: "released",
     count,
@@ -159,6 +166,18 @@ function answerNoisy(matrix: CohortMatrix, input: QueryRequest, session: Session
     title: "Noisy count",
     detail: `Discrete Laplace noise at ε = ${epsilon}. One patient changes the true count by at most 1, and the odds of this number move by at most a factor of about ${Math.exp(epsilon).toFixed(1)}. This is not the official research answer.`,
     reason: null,
+  });
+}
+
+/** One message for every small group, so the refusal does not say which rule it met. */
+function noisyRefusal(matrix: CohortMatrix, session: Session, epsilon: number): QueryResponse {
+  return noisyShell(session, epsilon, {
+    status: "suppressed",
+    count: null,
+    population: matrix.population,
+    title: "Count withheld",
+    detail: "Noise does not lift the minimum of 10. This group, or the people left out of it, may be smaller than that. The question still spends privacy budget the first time it is asked.",
+    reason: "below_threshold",
   });
 }
 

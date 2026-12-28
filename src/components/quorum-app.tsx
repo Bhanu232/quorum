@@ -4,6 +4,7 @@ import report from "@/data/studio-report.json";
 import { REASON_LABEL } from "@/pipeline/engine";
 import { NOISE_BUDGET, NOISE_EPSILONS, type NoiseEpsilon } from "@/pipeline/noise";
 import { runBreaks, type BreakCase } from "@/pipeline/stress";
+import { HBA1C_LOINC } from "@/pipeline/units";
 import { askQuorum, type AskResult } from "@/server/query-fn";
 
 type ViewId = "question" | "ingestion" | "rules" | "privacy" | "query" | "breaks";
@@ -23,6 +24,9 @@ const OPS = [
   { id: "lt" as const, label: "below" },
   { id: "lte" as const, label: "at most" },
 ];
+
+/** Everyday names that the data spells differently, so search finds both. */
+const LAB_ALIAS: Record<string, string> = { [HBA1C_LOINC]: "HbA1c" };
 
 export function QuorumApp() {
   const [view, setView] = useState<ViewId>("question");
@@ -267,7 +271,7 @@ function PrivacyView() {
           <p>
             <span className="text-ink">A new session.</span> Nothing here stops someone from starting over, or from splitting the questions across two people. A real deployment would bind the ledger to a named researcher and a project, keep it for the life of the approval, and review questions that overlap. Accounts were left out on purpose. The “new session” control on the query screen exists so that hole is visible, not hidden.
           </p>
-          <p>Random noise is a second mode on the query screen. It is not used for the number on the question screen, which stays exact so the date-shift check still holds. In that mode each new question adds a discrete Laplace integer and spends ε. Repeating the question returns the same draw. The budget resets with New session so this studio stays usable. A real release would spend one budget for the dataset and would not offer a reset. A refusal of an exact count still tells a determined person that the hidden number is between 1 and 9. That channel remains on the exact mode.</p>
+          <p>Random noise is a second mode on the query screen. It is not used for the number on the question screen, which stays exact so the date-shift check still holds. In that mode each new question adds a discrete Laplace integer and spends ε. Repeating the question returns the same draw. A count under 10 is still refused. The budget resets with New session so this studio stays usable. A real release would spend one budget for the dataset and would not offer a reset. A refusal of an exact count still tells a determined person that the hidden number is between 1 and 9. That channel remains on the exact mode.</p>
         </div>
       </section>
     </article>
@@ -310,7 +314,7 @@ function QueryView() {
     [needle],
   );
   const matchedLabs = useMemo(
-    () => report.catalog.labs.filter((item) => !needle || `${item.name} ${item.code}`.toLowerCase().includes(needle)),
+    () => report.catalog.labs.filter((item) => !needle || `${item.name} ${item.code} ${LAB_ALIAS[item.code] ?? ""}`.toLowerCase().includes(needle)),
     [needle],
   );
   const diagnoses = matchedDiagnoses.slice(0, 8);
@@ -404,7 +408,7 @@ function QueryView() {
             ))}
           </div>
           <p className="mt-3 text-sm text-pretty text-muted">
-            A new question adds a random integer and spends the ε you picked. The same question returns the same draw. The number on the question screen stays exact. This budget resets with New session so the studio stays usable. A real release would not offer that.
+            A new question adds a random integer and spends the ε you picked. The same question returns the same draw. A count under 10 is still refused. The number on the question screen stays exact. This budget resets with New session so the studio stays usable. A real release would not offer that.
           </p>
         </div>
       )}

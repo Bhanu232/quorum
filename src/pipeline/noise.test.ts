@@ -14,9 +14,17 @@ writeFileSync(
     k: 10,
     population: 40,
     diagnoses: [],
-    drugs: [],
+    drugs: ["shared"],
     labs: [{ code: "4548-4", name: "HbA1c", unit: "%" }],
-    rows: Array.from({ length: 40 }, () => ({ d: [], m: [], l: [[0, 8, 5]], dm: 1, metAge: 40, a1cAfter: 8 })),
+    // Person 0 is the only one above 9, person 1 the only one not above 7, and 12 people take the drug.
+    rows: Array.from({ length: 40 }, (_, index) => ({
+      d: [],
+      m: index < 12 ? [0] : [],
+      l: [[0, index === 0 ? 9.5 : index === 1 ? 6 : 8, 5]],
+      dm: 1,
+      metAge: 40,
+      a1cAfter: 8,
+    })),
   }),
 );
 process.env.QUORUM_MATRIX = fixture;
@@ -90,6 +98,46 @@ test("the noise budget refuses a new question instead of going negative", () => 
   assert.equal(refused.reason, "budget");
   assert.equal(refused.count, null);
   assert.equal(refused.epsilonSpent, 4);
+});
+
+/** Scripted noise: `up` is added to the count and `down` is taken away. */
+function shift(up: number, down: number): () => number {
+  const draws = [...Array.from({ length: up }, () => 0.99), 0, ...Array.from({ length: down }, () => 0.99), 0];
+  let i = 0;
+  return () => draws[i++] ?? 0;
+}
+
+test("noise does not lift the minimum of 10", () => {
+  const ask = (query: { drug?: string; above?: number }, rng: () => number, sessionId: string = crypto.randomUUID()) =>
+    answerQuery({
+      sessionId,
+      kind: "facet",
+      mode: "noisy",
+      epsilon: 1,
+      drug: query.drug,
+      lab: query.above == null ? undefined : { code: "4548-4", op: "gt", value: query.above },
+      rng,
+    });
+  const refused = (answer: ReturnType<typeof ask>) => {
+    assert.equal(answer.status, "suppressed");
+    assert.equal(answer.reason, "below_threshold");
+    assert.equal(answer.count, null);
+  };
+  // One person matches, and noise would have shown 21.
+  const sessionId = crypto.randomUUID();
+  refused(ask({ above: 9 }, shift(20, 0), sessionId));
+  // Asking again neither draws a new number nor spends more budget.
+  const again = ask({ above: 9 }, shift(30, 0), sessionId);
+  refused(again);
+  assert.equal(again.epsilonSpent, 1);
+  // One person is left out.
+  refused(ask({ above: 7 }, shift(0, 0)));
+  // Twelve people match, but noise would have shown 7.
+  refused(ask({ drug: "shared" }, shift(0, 5)));
+  // Twelve people match, and noise shows 14.
+  const released = ask({ drug: "shared" }, shift(2, 0));
+  assert.equal(released.status, "released");
+  assert.equal(released.count, 14);
 });
 
 test("before the pipeline has run, a query explains what to do", () => {
